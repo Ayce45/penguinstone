@@ -230,73 +230,75 @@ impl UiMessageHandler {
                     vm.on_game_ended();
                 }
             }
-            WindowCommand::GeometryChanged(geometry) => {
+            WindowCommand::GeometryChanged(raw_geometry) => {
                 debug!(
                     "Hearthstone window geometry: x={}, y={}, {}x{}",
-                    geometry.x, geometry.y, geometry.width, geometry.height
+                    raw_geometry.x, raw_geometry.y, raw_geometry.width, raw_geometry.height
                 );
-                // The panels place themselves against GTK's monitor geometry,
-                // which is in scaled units when the UI is drawn 2x (4K); give
-                // them the game window in the same units.
+                // Legacy logical-coordinate panels (overlay, opponent_list, composition,
+                // control_bar, opponent_popup) expect GTK logical units (divided by ui_scale).
+                // Modern `game_anchor::place` panels (hero_window, odds_window,
+                // constructed_overlay) divide by monitor.scale_factor() themselves and MUST
+                // receive raw physical X11 geometry to avoid double-scaling on 4K/HiDPI.
                 let scale = crate::ui::layer::ui_scale();
-                let scaled;
-                let geometry = if scale > 1 {
-                    let mut g = *geometry;
-                    g.x /= scale;
-                    g.y /= scale;
-                    g.width /= scale as u32;
-                    g.height /= scale as u32;
-                    scaled = g;
-                    &scaled
+                let logical_geometry = if scale > 1 {
+                    WindowGeometry {
+                        x: raw_geometry.x / scale,
+                        y: raw_geometry.y / scale,
+                        width: raw_geometry.width / scale as u32,
+                        height: raw_geometry.height / scale as u32,
+                    }
                 } else {
-                    geometry
+                    *raw_geometry
                 };
 
                 // Always update geometry (even when hidden) so it's ready when we show
-                self.overlay.update_geometry(Some(*geometry));
+                self.overlay.update_geometry(Some(logical_geometry));
 
                 // Track final game window geometry for panel/popup positioning
-                *self.current_geometry.borrow_mut() = Some(*geometry);
+                *self.current_geometry.borrow_mut() = Some(logical_geometry);
 
-                // Update all window positions to match game window
+                // Update logical-coordinate panels
                 self.opponent_list.update_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
+                    logical_geometry.x,
+                    logical_geometry.y,
+                    logical_geometry.width,
+                    logical_geometry.height,
                 );
                 self.composition_window.update_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
-                );
-                self.hero_window.update_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
+                    logical_geometry.x,
+                    logical_geometry.y,
+                    logical_geometry.width,
+                    logical_geometry.height,
                 );
                 self.control_bar.update_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
+                    logical_geometry.x,
+                    logical_geometry.y,
+                    logical_geometry.width,
+                    logical_geometry.height,
                 );
                 self.opponent_popup.set_game_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
+                    logical_geometry.x,
+                    logical_geometry.y,
+                    logical_geometry.width,
+                    logical_geometry.height,
+                );
+
+                // Update `game_anchor::place` panels with raw physical X11 geometry
+                self.hero_window.update_geometry(
+                    raw_geometry.x,
+                    raw_geometry.y,
+                    raw_geometry.width,
+                    raw_geometry.height,
                 );
                 self.odds_window.update_geometry(
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
+                    raw_geometry.x,
+                    raw_geometry.y,
+                    raw_geometry.width,
+                    raw_geometry.height,
                 );
                 if let Some(ref suite) = *self.constructed_overlay.borrow() {
-                    suite.update_geometry(Some(*geometry));
+                    suite.update_geometry(Some(*raw_geometry));
                 }
             }
             WindowCommand::GeometryLost => {

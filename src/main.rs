@@ -497,9 +497,9 @@ fn main() -> glib::ExitCode {
     let _instance_lock = match single_instance_lock() {
         Some(l) => l,
         None => {
-            eprintln!("BG Tracker is already running.");
+            eprintln!("PenguinStone is already running.");
             let _ = std::process::Command::new("notify-send")
-                .args(["BG Tracker", "Already running."])
+                .args(["--app-name=PenguinStone", "PenguinStone", "Already running."])
                 .spawn();
             return glib::ExitCode::SUCCESS;
         }
@@ -1058,6 +1058,7 @@ fn main() -> glib::ExitCode {
                         }
                         preview_constructed.hide();
                         preview::set_active_mode(PreviewMode::Off);
+                        preview::clear_preview_geometry_if_no_game();
                         info!("Overlay Preview Mode disabled");
                     }
                 }
@@ -1311,16 +1312,19 @@ fn sync_decks_log(
     use std::io::{Read, Seek, SeekFrom};
 
     // Re-check for a newer Hearthstone_* session folder's Decks.log
-    if let Some(logs_dir) = power_log_hint.parent().and_then(|p| {
-        if p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("Hearthstone_"))
-        {
-            p.parent()
+    // Works both when power_log_hint is .../Logs/Hearthstone_*/Power.log and
+    // on first launch when it is .../Logs/Power.log.
+    let logs_dir = power_log_hint.parent().and_then(|p| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with("Hearthstone_") {
+            p.parent().map(std::path::Path::to_path_buf)
+        } else if name.eq_ignore_ascii_case("Logs") {
+            Some(p.to_path_buf())
         } else {
             None
         }
-    }) {
+    });
+    if let Some(logs_dir) = logs_dir {
         if let Ok(entries) = std::fs::read_dir(logs_dir) {
             let newest = entries
                 .flatten()

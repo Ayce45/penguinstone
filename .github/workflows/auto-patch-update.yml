@@ -17,6 +17,8 @@ permissions:
 jobs:
   update-simulator:
     runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,3 +86,10 @@ jobs:
           git add Cargo.toml sidecar/package.json sidecar/package-lock.json
           git commit -m "chore(patch): update @firestone-hs/simulate-bgs-battle to ${{ steps.check.outputs.latest }} (v${NEXT_VER})"
           git push origin main
+
+  release:
+    needs: update-simulator
+    if: needs.update-simulator.outputs.changed == 'true'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write

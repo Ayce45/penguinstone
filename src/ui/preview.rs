@@ -171,6 +171,15 @@ pub fn clear_bg_preview() {
     bg_timewarped_shop::reset();
 }
 
+/// Clear preview-seeded `GAME_GEOMETRY` when Hearthstone is not running.
+pub fn clear_preview_geometry_if_no_game() {
+    if !crate::services::window_detector::is_hearthstone_running()
+        && let Ok(mut guard) = GAME_GEOMETRY.lock()
+    {
+        *guard = None;
+    }
+}
+
 /// Build a realistic Standard deck + opponent + counters snapshot for live preview.
 #[must_use]
 pub fn build_standard_preview_snapshot() -> ConstructedSnapshot {

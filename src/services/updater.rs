@@ -205,9 +205,9 @@ async fn check_and_install(appimage: &Path, already: Option<&str>) -> anyhow::Re
     info!("Auto-update: installed v{} at {}", newest, appimage.display());
     let _ = std::process::Command::new("notify-send")
         .args([
-            "--app-name=BG Tracker",
-            "BG Tracker updated",
-            &format!("Version {} is installed; the tracker restarts into it when you're not in a game.", newest),
+            "--app-name=PenguinStone",
+            "PenguinStone updated",
+            &format!("Version {} is installed; PenguinStone restarts into it when you're not in a game.", newest),
         ])
         .spawn();
     Ok(Some(newest))

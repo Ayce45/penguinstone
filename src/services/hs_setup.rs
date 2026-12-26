@@ -11,10 +11,28 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lazy_static::lazy_static;
 use regex::Regex;
 use tracing::{info, warn};
+
+/// Set to `true` when PenguinStone newly creates or patches `log.config` or
+/// `client.config` during this run. Hearthstone only reads those files on
+/// startup, so the Hub uses this to show a gentle restart notice when the game
+/// was already open.
+static CONFIG_PATCHED_THIS_RUN: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` if `log.config` or `client.config` was written during this run.
+#[must_use]
+pub fn config_patched_this_run() -> bool {
+    CONFIG_PATCHED_THIS_RUN.load(Ordering::Relaxed)
+}
+
+/// Clear the "config patched this run" flag (e.g. once Hearthstone restarts).
+pub fn clear_config_patched_flag() {
+    CONFIG_PATCHED_THIS_RUN.store(false, Ordering::Relaxed);
+}
 
 const HS_INSTALL_SUBPATH: &str = "drive_c/Program Files (x86)/Hearthstone";
 const CLIENT_CONFIG_KEY: &str = "FileSizeLimit.Int";
@@ -168,6 +186,7 @@ pub fn ensure_client_config(hs_install_dir: &Path) -> bool {
 
     match fs::write(&path, updated) {
         Ok(()) => {
+            CONFIG_PATCHED_THIS_RUN.store(true, Ordering::Relaxed);
             info!(
                 "Patched {} with FileSizeLimit.Int=-1 (lifts Wine 10MB log cap)",
                 path.display()
@@ -226,6 +245,7 @@ pub fn ensure_merged_log_config(path: &Path) -> bool {
 
     match fs::write(path, merged) {
         Ok(()) => {
+            CONFIG_PATCHED_THIS_RUN.store(true, Ordering::Relaxed);
             info!("Updated {} with [Power] and [Decks] sections", path.display());
             true
         }

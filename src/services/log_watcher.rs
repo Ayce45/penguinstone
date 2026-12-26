@@ -58,24 +58,26 @@ pub struct LogWatcher {
 impl LogWatcher {
     /// Creates a new log watcher for the given file path.
     ///
-    /// Session rotation detection is automatically enabled if the path looks like
-    /// a Hearthstone session folder path (contains `Hearthstone_` in the parent directory).
+    /// Session rotation detection is automatically enabled both when watching an
+    /// existing session folder (`.../Logs/Hearthstone_YYYY_MM_DD_HH_MM_SS/Power.log`)
+    /// and on first launch when no session folder exists yet (`.../Logs/Power.log`).
     #[must_use]
     pub fn new(path: impl AsRef<Path>) -> Self {
         let path_buf = path.as_ref().to_path_buf();
 
-        // Try to extract the Logs base directory for session rotation detection
-        // Path structure: .../Logs/Hearthstone_YYYY_MM_DD_HH_MM_SS/Power.log
-        let logs_base_dir = path_buf
-            .parent() // Hearthstone_YYYY_MM_DD_HH_MM_SS
-            .filter(|session_dir| {
-                session_dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|name| name.starts_with("Hearthstone_"))
-            })
-            .and_then(|session_dir| session_dir.parent()) // Logs
-            .map(|p| p.to_path_buf());
+        // Extract the Logs base directory for session rotation detection:
+        // 1. .../Logs/Hearthstone_YYYY_MM_DD_HH_MM_SS/Power.log -> .../Logs
+        // 2. .../Logs/Power.log (first launch before any session folder exists) -> .../Logs
+        let logs_base_dir = path_buf.parent().and_then(|parent| {
+            let name = parent.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.starts_with("Hearthstone_") {
+                parent.parent().map(|p| p.to_path_buf())
+            } else if name.eq_ignore_ascii_case("Logs") {
+                Some(parent.to_path_buf())
+            } else {
+                None
+            }
+        });
 
         if let Some(ref base) = logs_base_dir {
             debug!("Session rotation detection enabled, base dir: {:?}", base);
@@ -111,27 +113,6 @@ impl LogWatcher {
 
     /// Suffix appended inside each Bottles bottle to reach the Hearthstone Logs dir.
     const BOTTLES_HS_LOGS_SUFFIX: &'static str = "drive_c/Program Files (x86)/Hearthstone/Logs";
-
-    /// Hearthstone log.config content required for Power.log output.
-    ///
-    /// Without this file, Hearthstone does not write Power.log at all.
-    /// On Windows, deck trackers like HDT create this automatically.
-    /// We do the same on Linux.
-    const LOG_CONFIG_CONTENT: &'static str = "\
-[Power]
-LogLevel=1
-FilePrinting=True
-ConsolePrinting=False
-ScreenPrinting=False
-Verbose=True
-
-[Decks]
-LogLevel=1
-FilePrinting=True
-ConsolePrinting=False
-ScreenPrinting=False
-Verbose=True
-";
 
     /// Returns the default Hearthstone log path for Linux.
     ///
@@ -279,33 +260,19 @@ Verbose=True
             return;
         }
 
-        // Only create if the install dir looks like a Hearthstone directory
-        // (has a Logs subdirectory -- which it does since we got here)
-        if !logs_dir.is_dir() {
+        // Only create if the install dir actually looks like a Hearthstone directory
+        // (either Logs/ exists OR Hearthstone.exe exists on a brand-new install).
+        if !logs_dir.is_dir() && !install_dir.join("Hearthstone.exe").exists() {
             debug!(
-                "Logs directory does not exist, skipping log.config creation: {:?}",
-                logs_dir
+                "Neither Logs/ nor Hearthstone.exe exists, skipping log.config creation: {:?}",
+                install_dir
             );
             return;
         }
 
-        info!(
-            "Creating log.config for Hearthstone logging: {:?}",
-            log_config_path
-        );
-        info!("Hearthstone must be restarted for log.config to take effect");
-
-        match fs::write(&log_config_path, Self::LOG_CONFIG_CONTENT) {
-            Ok(()) => {
-                info!("Created {:?} successfully", log_config_path);
-            }
-            Err(e) => {
-                warn!(
-                    "Failed to create log.config at {:?}: {}",
-                    log_config_path, e
-                );
-            }
-        }
+        // Delegate to hs_setup so [Power] + [Decks] + client.config are patched
+        // idempotently and CONFIG_PATCHED_THIS_RUN is recorded for the Hub UI.
+        crate::services::hs_setup::ensure_hearthstone_logging_for_logs_dir(logs_dir);
     }
 
     /// Discovers all Hearthstone Logs directories across known install methods.
@@ -384,6 +351,13 @@ Verbose=True
                 if candidate.is_dir() {
                     found.push(candidate);
                 }
+            }
+            // Fresh install before Hearthstone has ever created a Logs/ directory:
+            // if Hearthstone.exe is present, still discover its Logs path so we can
+            // write log.config + client.config and watch for the first session folder.
+            let hs_dir = prefix.join("drive_c/Program Files (x86)/Hearthstone");
+            if hs_dir.join("Hearthstone.exe").exists() {
+                found.push(hs_dir.join("Logs"));
             }
         }
 
@@ -675,7 +649,7 @@ Verbose=True
 
     async fn watch_task(
         initial_path: PathBuf,
-        logs_base_dir: Option<PathBuf>,
+        mut logs_base_dir: Option<PathBuf>,
         tx: mpsc::Sender<String>,
     ) -> Result<()> {
         let mut current_path = initial_path;
@@ -694,6 +668,15 @@ Verbose=True
             {
                 Ok(Some(new_path)) => {
                     info!("Session rotation detected, switching to: {:?}", new_path);
+                    // Keep logs_base_dir in sync if we rotated from a fallback/late-discovered path
+                    if let Some(parent) = new_path.parent() {
+                        let name = parent.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if name.starts_with("Hearthstone_") {
+                            logs_base_dir = parent.parent().map(|p| p.to_path_buf());
+                        } else if name.eq_ignore_ascii_case("Logs") {
+                            logs_base_dir = Some(parent.to_path_buf());
+                        }
+                    }
                     current_path = new_path;
                     // Continue the outer loop with the new path
                 }
@@ -771,14 +754,33 @@ Verbose=True
                 }
                 // Periodic check in case we miss events
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                    // Check for session folder rotation periodically
-                    if last_rotation_check.elapsed() >= Duration::from_secs(SESSION_ROTATION_CHECK_INTERVAL_SECS) {
+                    // Check for session folder rotation periodically (faster when waiting on a
+                    // nonexistent first-launch path so newly created session folders attach immediately).
+                    let check_interval = if path.exists() {
+                        Duration::from_secs(SESSION_ROTATION_CHECK_INTERVAL_SECS)
+                    } else {
+                        Duration::from_secs(2)
+                    };
+                    if last_rotation_check.elapsed() >= check_interval {
                         *last_rotation_check = std::time::Instant::now();
 
                         if let Some(base_dir) = logs_base_dir
                             && let Some(new_path) = Self::check_for_session_rotation(path, base_dir)
                         {
                             return Ok(Some(new_path));
+                        }
+
+                        // If our current path does not exist yet (e.g. first launch before
+                        // Hearthstone created Logs/, or fallback path), re-scan known prefixes
+                        // so launching Hearthstone after PenguinStone attaches automatically.
+                        if !path.exists()
+                            && std::env::var(Self::ENV_HEARTHSTONE_LOG).is_err()
+                        {
+                            for dir in Self::discover_logs_directories() {
+                                if let Some(new_path) = Self::check_for_session_rotation(path, &dir) {
+                                    return Ok(Some(new_path));
+                                }
+                            }
                         }
                     }
 
@@ -1532,5 +1534,26 @@ mod backtracking_tests {
             .expect("timed out waiting for catchup marker")
             .expect("channel closed");
         assert_eq!(first, LogWatcher::CATCHUP_COMPLETE_MARKER);
+    }
+
+    #[test]
+    fn first_launch_logs_power_log_enables_session_rotation() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let logs_dir = tmp.path().join("Logs");
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        let initial = logs_dir.join("Power.log");
+
+        // Brand-new install: no Hearthstone_* folder yet -> Logs/Power.log
+        let watcher = LogWatcher::new(&initial);
+        assert_eq!(watcher.logs_base_dir.as_deref(), Some(logs_dir.as_path()));
+
+        // Once Hearthstone starts and creates its first session folder, rotation attaches to it
+        let session = logs_dir.join("Hearthstone_2026_12_27_00_00_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let session_power = session.join("Power.log");
+        std::fs::write(&session_power, "D 00:00:01.000 CREATE_GAME\n").unwrap();
+
+        let rotated = LogWatcher::check_for_session_rotation(&initial, &logs_dir);
+        assert_eq!(rotated, Some(session_power));
     }
 }

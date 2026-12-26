@@ -368,6 +368,15 @@ pub fn hub_css() -> &'static str {
     .ps-hub-window scrollbar slider:hover { background-color: rgba(229, 188, 91, 0.72); }
     .ps-hub-diag-ok { color: #7bc47f; font-size: 9pt; font-weight: bold; }
     .ps-hub-diag-warn { color: #e5bc5b; font-size: 9pt; font-weight: bold; }
+    .ps-hub-notice {
+        background-color: rgba(154, 108, 34, 0.22);
+        border: 1px solid rgba(229, 188, 91, 0.56);
+        border-radius: 8px;
+        padding: 9px 12px;
+        color: #f6df98;
+        font-size: 8.8pt;
+        font-weight: bold;
+    }
     .ps-hub-mono { font-family: monospace; font-size: 8.5pt; color: #cfc3af; }
     "#
 }
@@ -452,7 +461,7 @@ impl HubWindow {
         root.append(&switcher);
 
         // === Tab 1: Overview ===
-        let (overview_page, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box) =
+        let (overview_page, restart_notice, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box) =
             build_overview_tab(Arc::clone(&hero_art));
         stack.add_titled(&overview_page, Some("overview"), "Overview");
 
@@ -474,6 +483,7 @@ impl HubWindow {
         // --- Live 1s Status + Session + Constructed Stats Refresher ---
         let last_session_rev = Rc::new(Cell::new(u64::MAX));
         let last_std_active = Rc::new(Cell::new(false));
+        let last_hs_running = Rc::new(Cell::new(hs_running.load(Ordering::Relaxed)));
         let win_weak = window.downgrade();
 
         // Populate overview immediately on startup
@@ -500,6 +510,13 @@ impl HubWindow {
             }
 
             let running = hs_running.load(Ordering::Relaxed);
+            let prev_running = last_hs_running.replace(running);
+            if prev_running && !running {
+                // Hearthstone just closed — once the user reopens it, the newly written
+                // log.config / client.config will be loaded automatically.
+                hs_setup::clear_config_patched_flag();
+            }
+            restart_notice.set_visible(running && hs_setup::config_patched_this_run());
             let std_active = is_constructed_active();
             let bg_active = minion_pool::live().in_game;
             let bg_menu = mmr::MENU_VISIBLE.load(Ordering::Relaxed);
@@ -609,9 +626,20 @@ fn make_hero_portrait(art: &Arc<CardArtService>, card_id: &str) -> Picture {
 
 fn build_overview_tab(
     hero_art: Arc<CardArtService>,
-) -> (ScrolledWindow, Label, Label, GtkBox, GtkBox) {
+) -> (ScrolledWindow, Label, Label, Label, GtkBox, GtkBox) {
     let page = GtkBox::new(Orientation::Vertical, 12);
     page.add_css_class("ps-hub-page");
+
+    // Shown only on first launch if PenguinStone patched log.config while Hearthstone
+    // was already running (Hearthstone only reads log.config at startup).
+    let restart_notice = Label::new(Some(
+        "Hearthstone logging was just configured — restart Hearthstone once so live overlays can attach.",
+    ));
+    restart_notice.add_css_class("ps-hub-notice");
+    restart_notice.set_wrap(true);
+    restart_notice.set_xalign(0.0);
+    restart_notice.set_visible(false);
+    page.append(&restart_notice);
 
     // --- Battlegrounds Session Card ---
     let bg_card = GtkBox::new(Orientation::Vertical, 8);
@@ -679,7 +707,14 @@ fn build_overview_tab(
         .vscrollbar_policy(PolicyType::Automatic)
         .child(&page)
         .build();
-    (scroll, bg_mmr_lbl, bg_delta_lbl, bg_heroes_box, std_decks_box)
+    (
+        scroll,
+        restart_notice,
+        bg_mmr_lbl,
+        bg_delta_lbl,
+        bg_heroes_box,
+        std_decks_box,
+    )
 }
 
 fn refresh_bg_overview(

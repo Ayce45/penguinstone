@@ -883,16 +883,17 @@ pub fn start(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sende
 }
 
 fn run(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sender<Option<usize>>) -> anyhow::Result<()> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let http = reqwest::Client::builder().user_agent("bglnx-tracker-mmr").build()?;
+    let http = reqwest::Client::builder().user_agent("penguinstone-mmr").build()?;
     let regions = regions_from_env();
     let mut lb = Leaderboard::default();
     let mut last_fetch_try: Option<Instant> = None;
+    let mut fetch_in_flight = false;
+    let (lb_tx, lb_rx) = std::sync::mpsc::channel::<Leaderboard>();
 
     info!("MMR: fork build v{}", env!("CARGO_PKG_VERSION"));
     match tesseract_bin() {
         Some(p) => info!("MMR: using tesseract at {}", p.display()),
-        None => warn!("MMR: tesseract not found; install it (e.g. `brew install tesseract`) to read names"),
+        None => warn!("MMR: tesseract not found; install it (e.g. `sudo dnf install tesseract`) to read names"),
     }
 
     let (conn, screen) = x11rb::connect(None)?;
@@ -911,18 +912,43 @@ fn run(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sender<Opti
 
     let mut last_mem_key = (u64::MAX, usize::MAX);
     loop {
-        // Refresh the leaderboard when stale (retry failures every 2 min).
-        if lb.is_stale() && last_fetch_try.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
+        // Apply any completed background leaderboard download without blocking
+        // GAME_GEOMETRY detection or portrait hover handling.
+        while let Ok(new) = lb_rx.try_recv() {
+            fetch_in_flight = false;
+            info!("MMR: leaderboard loaded, {} players at 8000+", new.len());
+            lb = new;
+            names.clear();
+            record_own_rating(&lb);
+        }
+
+        // Kick off a background leaderboard refresh when stale (retry failures every 2 min).
+        // Never blocks this thread so GAME_GEOMETRY populates immediately on first launch.
+        if !fetch_in_flight
+            && lb.is_stale()
+            && last_fetch_try.is_none_or(|t| t.elapsed() > Duration::from_secs(120))
+        {
+            fetch_in_flight = true;
             last_fetch_try = Some(Instant::now());
-            match rt.block_on(Leaderboard::fetch(&http, &regions)) {
-                Ok(new) => {
-                    info!("MMR: leaderboard loaded, {} players at 8000+", new.len());
-                    lb = new;
-                    names.clear();
-                    record_own_rating(&lb);
-                }
-                Err(e) => warn!("MMR: leaderboard download failed: {:#}", e),
-            }
+            let http_bg = http.clone();
+            let regions_bg = regions.clone();
+            let lb_tx_bg = lb_tx.clone();
+            let _ = std::thread::Builder::new()
+                .name("mmr-leaderboard".into())
+                .spawn(move || {
+                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    match rt.block_on(Leaderboard::fetch(&http_bg, &regions_bg)) {
+                        Ok(new) => {
+                            let _ = lb_tx_bg.send(new);
+                        }
+                        Err(e) => warn!("MMR: leaderboard download failed: {:#}", e),
+                    }
+                });
         }
 
         // Your name arrives from the log after the leaderboard may have
@@ -968,8 +994,14 @@ fn run(tx: async_channel::Sender<MmrEvent>, hover_tx: async_channel::Sender<Opti
                 .ok()
                 .flatten()
                 .and_then(|w| detector.get_window_geometry(w).ok().map(|g| (w, g)));
-            if let Ok(mut gg) = GAME_GEOMETRY.lock() {
-                *gg = game.map(|(_, g)| g);
+            if let Some((_, g)) = game {
+                if let Ok(mut gg) = GAME_GEOMETRY.lock() {
+                    *gg = Some(g);
+                }
+            } else if crate::ui::preview::active_mode() == crate::ui::preview::PreviewMode::Off {
+                if let Ok(mut gg) = GAME_GEOMETRY.lock() {
+                    *gg = None;
+                }
             }
         }
 

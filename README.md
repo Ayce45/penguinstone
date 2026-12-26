@@ -63,8 +63,8 @@ PenguinStone watches Hearthstone's `Power.log`, `Decks.log`, and active scene fr
 * **SQLite Match History:** Automatically records completed non-spectated Constructed matches into `~/bglnx-tracker/constructed_history.db`, viewable cleanly inside the Hub.
 
 ### Linux & Wayland/X11 Quality of Life
-* **Fixes the Wine 10 MB log-truncation bug automatically:** patches `client.config` with `FileSizeLimit.Int=-1` and merges `[Power]` + `[Decks]` into `log.config` without overwriting other trackers' sections.
-* **Works on Wayland & X11:** native `wlr-layer-shell` on KDE Plasma / Sway / Hyprland, automatic XWayland override-redirect on GNOME Wayland (including automatic EWMH un-fullscreen to borderless so clicks work smoothly), auto-hide on Alt+Tab, and automatic HiDPI / 4K scaling.
+* **Fixes the Wine 10 MB log-truncation bug automatically:** patches `client.config` with `FileSizeLimit.Int=-1` and merges `[Power]` + `[Decks]` into `log.config` without overwriting other trackers' sections. *(If Hearthstone was already open on your very first launch, restart Hearthstone once so it loads the new `log.config`.)*
+* **Works on Wayland & X11:** native `wlr-layer-shell` on KDE Plasma / Sway / Hyprland, automatic XWayland override-redirect on GNOME Wayland (with free drag-to-move, corner drag-to-resize, Alt+Tab auto-hide, and multi-monitor borderless handling), and automatic HiDPI / 4K scaling. *(On Wayland `layer-shell` compositors, you can also set `BGT_OVERLAY=x11` if you want drag/resize & Alt+Tab auto-hide via XWayland.)*
 
 ---
 

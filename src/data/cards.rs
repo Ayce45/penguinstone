@@ -312,6 +312,11 @@ impl CardDatabase {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
+        // If cards.json was just downloaded seconds ago (e.g. first launch), skip the redundant HEAD check.
+        if self.is_loaded() && now.saturating_sub(meta.checked_at_epoch) < 60 {
+            return Ok((false, meta.drift_alerts));
+        }
+
         // Fast HEAD check so offline startups never stall.
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(4))

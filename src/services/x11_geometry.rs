@@ -131,12 +131,15 @@ impl X11GeometryDetector {
     }
 
     /// Exit `_NET_WM_STATE_FULLSCREEN` on an XWayland game window and convert it
-    /// to borderless windowed at `width × (height - 1)` (1 pixel shy of monitor
-    /// height) so neither Wine (`winex11.drv`) nor GNOME Mutter's legacy
-    /// fullscreen heuristic re-promotes it to exclusive fullscreen.
+    /// to borderless windowed at `(mon_x, mon_y, mon_w × (mon_h - 1))` (1 pixel shy
+    /// of monitor height) so neither Wine (`winex11.drv`) nor GNOME Mutter's legacy
+    /// fullscreen heuristic re-promotes it to exclusive fullscreen — while keeping
+    /// the game on whichever monitor it was running on.
     pub fn exit_exclusive_fullscreen(
         &self,
         window: Window,
+        mon_x: i32,
+        mon_y: i32,
         screen_w: u32,
         screen_h: u32,
     ) -> Result<(), X11Error> {
@@ -169,8 +172,8 @@ impl X11GeometryDetector {
         self.set_borderless_decorations(window)?;
         let target_h = screen_h.saturating_sub(1).max(200);
         let aux = ConfigureWindowAux::new()
-            .x(0)
-            .y(0)
+            .x(mon_x)
+            .y(mon_y)
             .width(screen_w.max(200))
             .height(target_h);
         self.conn.configure_window(window, &aux)?;
@@ -494,22 +497,32 @@ pub fn maybe_apply_borderless_to_hearthstone() {
             return Ok(());
         };
         if detector.is_window_fullscreen(win) {
-            let (screen_w, screen_h) = detector
-                .conn
-                .setup()
-                .roots
-                .first()
-                .map(|r| (r.width_in_pixels as u32, r.height_in_pixels as u32))
-                .unwrap_or((1920, 1080));
-            match detector.exit_exclusive_fullscreen(win, screen_w, screen_h) {
+            let (mon_x, mon_y, screen_w, screen_h) = detector
+                .get_window_geometry(win)
+                .ok()
+                .filter(|g| g.width >= 640 && g.height >= 480)
+                .map(|g| (g.x, g.y, g.width, g.height))
+                .unwrap_or_else(|| {
+                    let (sw, sh) = detector
+                        .conn
+                        .setup()
+                        .roots
+                        .first()
+                        .map(|r| (r.width_in_pixels as u32, r.height_in_pixels as u32))
+                        .unwrap_or((1920, 1080));
+                    (0, 0, sw, sh)
+                });
+            match detector.exit_exclusive_fullscreen(win, mon_x, mon_y, screen_w, screen_h) {
                 Ok(()) => {
                     if WARNED_FULLSCREEN_WIN.swap(win, Ordering::Relaxed) != win {
                         tracing::info!(
-                            "Converted fullscreen Hearthstone window {} to {}x{} borderless \
+                            "Converted fullscreen Hearthstone window {} to {}x{} at ({},{}) borderless \
                              (cleared _NET_WM_STATE_FULLSCREEN so GNOME Wayland overlay clicks work)",
                             win,
                             screen_w,
                             screen_h.saturating_sub(1),
+                            mon_x,
+                            mon_y,
                         );
                     }
                 }

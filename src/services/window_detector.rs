@@ -99,6 +99,9 @@ impl WindowDetector {
                     geometry.x, geometry.y, geometry.width, geometry.height
                 );
                 current_geometry = Some(geometry);
+                if let Ok(mut gg) = crate::services::mmr::GAME_GEOMETRY.lock() {
+                    *gg = Some(geometry);
+                }
                 if tx
                     .send(WindowDetectorEvent::GeometryChanged(geometry))
                     .await
@@ -144,6 +147,12 @@ impl WindowDetector {
                         // Clear geometry when process stops
                         if current_geometry.is_some() {
                             current_geometry = None;
+                            if crate::ui::preview::active_mode()
+                                == crate::ui::preview::PreviewMode::Off
+                                && let Ok(mut gg) = crate::services::mmr::GAME_GEOMETRY.lock()
+                            {
+                                *gg = None;
+                            }
                             // Send GeometryLost before HearthstoneStopped
                             if tx.send(WindowDetectorEvent::GeometryLost).await.is_err() {
                                 break;
@@ -174,6 +183,9 @@ impl WindowDetector {
                             geom.x, geom.y, geom.width, geom.height
                         );
                         current_geometry = Some(geom);
+                        if let Ok(mut gg) = crate::services::mmr::GAME_GEOMETRY.lock() {
+                            *gg = Some(geom);
+                        }
                         if tx
                             .send(WindowDetectorEvent::GeometryChanged(geom))
                             .await
@@ -189,6 +201,9 @@ impl WindowDetector {
                             new.x, new.y, new.width, new.height
                         );
                         current_geometry = Some(new);
+                        if let Ok(mut gg) = crate::services::mmr::GAME_GEOMETRY.lock() {
+                            *gg = Some(new);
+                        }
                         if tx
                             .send(WindowDetectorEvent::GeometryChanged(new))
                             .await
