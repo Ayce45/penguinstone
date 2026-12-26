@@ -136,7 +136,7 @@ cargo test --test constructed_replay
 
 ## License & Attribution
 
-MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT License — see [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [CHANGELOG.md](CHANGELOG.md).
 
 PenguinStone builds upon the MIT-licensed work of:
 * [HeIIKaiser/bg-tracker-linux](https://github.com/HeIIKaiser/bg-tracker-linux) & [steffektif/battlegrounds-tracker-linux](https://codeberg.org/steffektif/battlegrounds-tracker-linux) (Rust + GTK4 Battlegrounds overlay foundation)
