@@ -4,6 +4,13 @@ All notable changes to **PenguinStone** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Lock Panels:** Hub → Setup switch that stops overlay panels from being dragged or resized by accident, e.g. on a touch screen. Off by default.
+
+---
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
