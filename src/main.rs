@@ -104,7 +104,7 @@ async fn run_simulation_task(
             if e.is_setup_failure() {
                 warn!("Odds setup failure: {e}");
                 let _ = ui_tx.send_blocking(UiCommand::Odds(OddsCommand::SetupFailed {
-                    message: "Install Node.js for combat odds".to_string(),
+                    message: penguinstone::i18n::tr("Install Node.js for combat odds").to_string(),
                 }));
             } else {
                 warn!("Skipping combat simulation vs {opponent_name}: {e}");
@@ -492,6 +492,8 @@ fn main() -> glib::ExitCode {
     // SAFETY: first statement of main, single-threaded.
     unsafe { penguinstone::ui::layer::select_gdk_backend() };
 
+    penguinstone::i18n::init(penguinstone::ui::user_layout::language().as_deref());
+
     // One tracker at a time. A restart waits for the old copy to let go;
     // starting it again while it runs just exits.
     let _instance_lock = match single_instance_lock() {
@@ -499,7 +501,7 @@ fn main() -> glib::ExitCode {
         None => {
             eprintln!("PenguinStone is already running.");
             let _ = std::process::Command::new("notify-send")
-                .args(["--app-name=PenguinStone", "PenguinStone", "Already running."])
+                .args(["--app-name=PenguinStone", "PenguinStone", penguinstone::i18n::tr("Already running.")])
                 .spawn();
             return glib::ExitCode::SUCCESS;
         }
@@ -1286,7 +1288,7 @@ async fn fetch_hero_stats(
         .map(|(_, dbf_id)| *dbf_id)
         .collect();
 
-    if let Ok(hero_infos) = client.get_hero_info(&dbf_ids, "enUS").await {
+    if let Ok(hero_infos) = client.get_hero_info(&dbf_ids, penguinstone::i18n::lang().card_locale()).await {
         let guides: Vec<(i32, String)> = hero_infos
             .iter()
             .filter_map(|info| info.guide.as_ref().map(|g| (info.dbf_id, g.clone())))
@@ -1567,6 +1569,7 @@ async fn run_log_watcher(
             false
         }
     };
+    card_db.localize(cards_patched).await;
     penguinstone::services::minion_pool::init(&card_db);
     penguinstone::services::hs_memory::start();
     // Silently keep the BG combat simulator, its card DB, and live BG hero & Timewarped stats current in the background.
