@@ -87,6 +87,9 @@ pub struct UserLayout {
     /// Global overlay opacity (`0.40..=1.0`, default `1.0`).
     #[serde(default)]
     pub overlay_opacity: Option<f64>,
+    /// Interface language: `None` = automatic, else "en" or "fr".
+    #[serde(default)]
+    pub language: Option<String>,
     /// Per-panel size factor (1.0 = normal), keyed like `offsets`.
     #[serde(default)]
     pub zoom: HashMap<String, f64>,
@@ -246,6 +249,16 @@ pub fn set_bg_keyword_enabled(short: &str, enabled: bool) {
     with(|l| {
         l.bg_keywords.insert(short.to_string(), enabled);
     });
+    save();
+}
+
+pub fn language() -> Option<String> {
+    with(|l| l.language.clone())
+}
+
+/// Takes effect on the next launch.
+pub fn set_language(code: Option<&str>) {
+    with(|l| l.language = code.map(str::to_owned));
     save();
 }
 
